@@ -2,7 +2,7 @@
 
 Do the reasoning behaviours of a thinking LLM backtracking, expressing uncertainty, testing examples live in the same directions in activation space when the model reasons in an Indian language as when it reasons in English? And can pushing those directions change what the model does?
 
-This repo runs that experiment end to end on one machine: a single GPU, Kaggle's free TPU, or Kaggle's free GPUs. Both models the 7B reasoner and the 9B annotator run locally on that hardware; no API is involved. To run it all from a notebook, open [`notebooks/kaggle_riddle_steering.ipynb`](notebooks/kaggle_riddle_steering.ipynb)
+This repo runs that experiment end to end on one machine: a single GPU, Kaggle's free GPUs. Both models the 7B reasoner and the 9B annotator run locally on that hardware; no API is involved. To run it all from a notebook, open [`notebooks/kaggle_riddle_steering.ipynb`](notebooks/kaggle_riddle_steering.ipynb)
 
 ## The question
 
@@ -31,17 +31,7 @@ The second is the one the dataset authors could not test, because Gemini and LLa
 
 Each stage writes JSONL and resumes from what is on disk, so an interrupted job is restarted with the same command.
 
-### Outcomes measured
-
-All six behaviours are steered, one at a time, each against the same `alpha = 0` control. For each one:
-
-- **behaviour fraction** — share of chain characters carrying the steered label, paired per riddle against the `alpha = 0` control
-- **accuracy** — strict and lenient, as a guardrail rather than a headline
-- **self-evaluation TPR/TNR** — whether the model can tell its own wrong answers are wrong, under steering
-- **degeneration** — repetition, truncation, chain length, script drift, so a vector that is merely breaking the model is not mistaken for a working intervention
-- **selectivity** — change in *every* behaviour, because steering one direction should move that one most. With all six steered this becomes a 6 × 6 matrix (`selectivity.csv`)
-
-### Two deliberate departures from the method paper
+### Additional novelty
 
 **Layer selection uses real activation patching.** The paper approximates the patching effect with a gradient, but KL divergence has zero gradient at the clean point, so that approximation is not well defined for its own stated metric. Here true KL of the next-token distribution is measured with the vector added. To keep it affordable, only the first labelled span per chain is used, within a window ending at that trigger, and clean logits are computed once per chain and reused across layers.
 
@@ -49,24 +39,11 @@ All six behaviours are steered, one at a time, each against the same `alpha = 0`
 
 ## Hardware
 
-One code path, three backends, chosen by `backend: auto|cuda|tpu|cpu` (default `auto`):
-
 | Backend | Hardware | Reasoner (7B) | (Gemma 2 9B) |
 |---|---|---|---|
-| `tpu` | Kaggle TPU v5e-8 (8 × 16 GB HBM) | bf16, sharded over the 8 chips | bf16, sharded over the 8 chips) |
 | `cuda` | 2 × T4 (Kaggle) | fp16, split across both | fp16, split across both |
-| `cuda` | 1 × P100 | fp16, 14.2 of 16 GB | fp16, 14.2 of 16 GB |
-| `cuda` | A100 / L4 / local | bf16 | bf16 |
 
 
-### On Kaggle
-
-Open `notebooks/kaggle_riddle_steering.ipynb` (details and quota advice in [`docs/kaggle.md`](docs/kaggle.md)). The same thing from a terminal, on any of the three runtimes:
-
-```bash
-PROFILE=$(python scripts/detect_hardware.py --profile)
-./scripts/run_batch.sh --profile "$PROFILE" --profile configs/kaggle/budget.yaml telugu
-```
 ## Layout
 
 ```
