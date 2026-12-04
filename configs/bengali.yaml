@@ -1,0 +1,4 @@
+# Bengali. Indo-Aryan, Bengali script.
+language: bengali
+reasoning_lang: default
+target: all

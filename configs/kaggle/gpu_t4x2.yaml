@@ -1,0 +1,22 @@
+# Kaggle free GPU: 2 x T4 (2 x 16 GB, fp16 only, ~12 h session, ~30 h/week shared).
+#   --config configs/telugu.yaml --config configs/kaggle/gpu_t4x2.yaml
+#
+# The 7B reasoner (14.2 GB fp16) is split across both cards by device_map. The 31B
+# annotator (62 GB in bf16) is loaded in 4-bit NF4 (~18 GB), also split across both.
+# T4 has no bfloat16, so activations are fp16.
+backend: cuda
+dtype: float16
+quantization: none
+attn_implementation: sdpa
+device_map: auto
+
+gen_batch_size: 8             # decode is memory-bound, so 8 rows cost ~ the same step time as 4
+steer_batch_size: 8
+
+annot_backend: local
+annot_model: google/gemma-4-31B-it
+annot_quantization: 4bit
+annot_batch_size: 2
+
+data_dir: /kaggle/working/data
+out_dir: /kaggle/working/runs

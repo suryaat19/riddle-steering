@@ -1,0 +1,59 @@
+# Baseline configuration. Copy this per language and override what differs.
+# Every key here maps to a field on riddle_steering.config.Config.
+
+language: telugu
+reasoning_lang: default        # default | native | english  (native runs: configs/native/)
+
+model_id: deepseek-ai/DeepSeek-R1-Distill-Qwen-7B
+dtype: auto                   # auto: bf16 on TPU and sm_80+, fp16 on P100/T4
+backend: auto                 # auto | cuda | tpu | cpu
+quantization: none            # none | 4bit | 8bit | auto  (CUDA, bitsandbytes)
+attn_implementation: sdpa     # flash_attention_2 needs sm_80+; sdpa works on sm_60
+device_map: auto
+
+seed: 1337
+n_riddles: 240
+n_heldout: 60
+n_samples: 1
+
+max_model_len: 4096
+max_new_tokens: 2048
+gen_batch_size: 4             # lower to 2 on a single 16 GB card if you hit OOM
+temperature: 0.6
+top_p: 0.95
+
+# Which behaviour vector(s) to steer. "all" steers every label below in turn, each at
+# its own layer, sharing one alpha = 0 control. Name a single label to steer just that.
+target: all
+
+# The taxonomy. Add an entry to introduce a behaviour: it flows into the annotator
+# prompt, the parser and every table automatically.
+labels:
+  initializing: The model is rephrasing the given task and states initial thoughts.
+  deduction: The model is performing a deduction step based on its current approach and assumptions.
+  adding-knowledge: The model is enriching the current approach with recalled facts.
+  example-testing: The model generates examples to test its current approach.
+  uncertainty-estimation: The model is stating its own uncertainty.
+  backtracking: The model decides to change its approach.
+
+min_chains_for_vector: 20
+early_layer_skip: 0.25
+
+patch_n: 20
+patch_window: 512
+
+alphas: [-1.5, -0.75, 0.0, 0.75, 1.5]   # 0.0 is the control and must stay
+n_steer: 60
+max_new_tokens_steer: 1280
+steer_batch_size: 4
+
+annot_backend: local          # local | openrouter (openrouter needs OPENROUTER_API_KEY, no GPU)
+annot_model: google/gemma-4-31B-it
+annot_quantization: auto      # auto = 4-bit only if the weights will not fit in fp16
+annot_batch_size: 2
+annot_fallback_model: google/gemma-4-26b-it:free   # openrouter only
+annot_rpm: 15                   # openrouter only
+annot_concurrency: 3            # openrouter only
+
+data_dir: data
+out_dir: runs

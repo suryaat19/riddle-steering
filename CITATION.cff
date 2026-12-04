@@ -1,0 +1,38 @@
+cff-version: 1.2.0
+title: "Reasoning-behaviour steering vectors for multilingual Indian riddle solving"
+message: "If you use this code, please cite the two papers it builds on."
+authors:
+  - family-names: Thota
+    given-names: Surya
+repository-code: "https://github.com/REPLACE_ME/riddle-steering"
+license: MIT
+references:
+  - type: conference-paper
+    title: "The Riddle of Reflection: Evaluating Reasoning and Self-Awareness in Multilingual LLMs Using Indian Riddles"
+    year: 2026
+    collection-title: "Proceedings of the Fifteenth Language Resources and Evaluation Conference (LREC 2026)"
+    doi: "10.63317/2pgfbjkdofoe"
+    authors:
+      - family-names: "P M"
+        given-names: Abhinav
+      - family-names: Saxena
+        given-names: Ojasva
+      - family-names: C
+        given-names: Oswald
+      - family-names: Krishnamurthy
+        given-names: Parameswari
+  - type: article
+    title: "Understanding Reasoning in Thinking Language Models via Steering Vectors"
+    year: 2025
+    url: "https://arxiv.org/abs/2506.18167"
+    authors:
+      - family-names: Venhoff
+        given-names: Constantin
+      - family-names: Arcuschin
+        given-names: "Iván"
+      - family-names: Torr
+        given-names: Philip
+      - family-names: Conmy
+        given-names: Arthur
+      - family-names: Nanda
+        given-names: Neel

@@ -1,0 +1,4 @@
+# Tamil. Dravidian, pairs with Hindi for the family comparison.
+language: tamil
+reasoning_lang: default
+target: all

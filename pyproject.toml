@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "riddle-steering"
+version = "0.1.0"
+description = "Reasoning-behaviour steering vectors for multilingual Indian riddle solving"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "torch>=2.1,<2.8",
+    "transformers>=4.44",
+    "accelerate>=0.33",
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "scipy>=1.11",
+    "matplotlib>=3.7",
+    "pyyaml>=6.0",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4", "ruff>=0.5"]
+quant = ["bitsandbytes>=0.43"]
+tpu = ["torch_xla>=2.3"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+# importorskip and sys.path setup must run before the imports they guard
+"tests/test_integration.py" = ["E402"]
+"scripts/dev_offline_check.py" = ["E402"]
+"scripts/dev_xla_check.py" = ["E402", "I001"]

@@ -1,0 +1,6 @@
+# Malayalam, with the model told to reason in Malayalam rather than drifting to English.
+# Pairs with configs/malayalam.yaml (same riddles, same annotator) to measure the language
+# tax. Run with scripts/run_native.sh once the default runs are finished.
+language: malayalam
+reasoning_lang: native
+target: all

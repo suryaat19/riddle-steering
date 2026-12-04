@@ -1,0 +1,23 @@
+# Kaggle free GPU: 1 x P100 (16 GB, fp16 only, ~12 h session, ~30 h/week shared).
+#   --config configs/telugu.yaml --config configs/kaggle/gpu_p100.yaml
+#
+# The 7B reasoner just fits (14.2 GB). The 31B annotator does NOT: even 4-bit needs
+# ~18 GB, more than the card. This profile therefore uses the small Gemma 4 E4B model
+# as annotator (~5 GB in 4-bit). Pick the T4 x2 or TPU runtime to use the 31B.
+# Annotation quality changes with the annotator, so do not mix annotators within one study.
+backend: cuda
+dtype: float16
+quantization: none
+attn_implementation: sdpa
+device_map: auto
+
+gen_batch_size: 2
+steer_batch_size: 2
+
+annot_backend: local
+annot_model: google/gemma-4-E4B-it
+annot_quantization: 4bit
+annot_batch_size: 2
+
+data_dir: /kaggle/working/data
+out_dir: /kaggle/working/runs

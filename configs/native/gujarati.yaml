@@ -1,0 +1,6 @@
+# Gujarati, with the model told to reason in Gujarati rather than drifting to English.
+# Pairs with configs/gujarati.yaml (same riddles, same annotator) to measure the language
+# tax. Run with scripts/run_native.sh once the default runs are finished.
+language: gujarati
+reasoning_lang: native
+target: all

@@ -1,0 +1,5 @@
+# Telugu. Worst-performing language in the LREC paper (10.6% mean accuracy),
+# so the largest headroom and the clearest accuracy-versus-language tradeoff.
+language: telugu
+reasoning_lang: default
+target: all

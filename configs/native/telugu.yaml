@@ -1,0 +1,6 @@
+# Telugu, with the model told to reason in Telugu rather than drifting to English.
+# Pairs with configs/telugu.yaml (same riddles, same annotator) to measure the language
+# tax. Run with scripts/run_native.sh once the default runs are finished.
+language: telugu
+reasoning_lang: native
+target: all

@@ -1,0 +1,25 @@
+# Kaggle free TPU: v5e-8 (8 chips x ~16 GB HBM, ~9 h session, ~20 h/week).
+# Layer this OVER a language config:
+#   --config configs/telugu.yaml --config configs/kaggle/tpu_v5e8.yaml
+#
+# Weights are sharded tensor-parallel over all 8 chips, so even the 31B annotator fits
+# in bf16 (~62 GB of ~126 GB) with no quantization. Everything is bf16 (native on TPU).
+backend: tpu
+dtype: bfloat16
+quantization: none
+attn_implementation: sdpa
+tpu_pad_multiple: 128
+
+# Static shapes: batch size is fixed (short batches are padded), so pick it once. A decode
+# step costs about the same at 16 rows as at 8 (it is dispatch-bound, not compute-bound), so
+# the larger batch roughly halves wall time. The 7B KV cache is ~57 KB/token/row.
+gen_batch_size: 16
+steer_batch_size: 16
+
+annot_backend: local
+annot_model: google/gemma-4-31B-it
+annot_quantization: none
+annot_batch_size: 2          # static KV cache = longest prompt + annot_max_tokens, per row; keep small
+
+data_dir: /kaggle/working/data
+out_dir: /kaggle/working/runs

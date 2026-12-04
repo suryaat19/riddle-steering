@@ -1,0 +1,17 @@
+# Optional: shrink the experiment to fit Kaggle's weekly quota (20 h TPU / 30 h GPU) and
+# a single 9-12 h session. The full study is ~9-15 h of 7B generation per language alone,
+# before the local 31B annotator. Layer last:
+#   --config configs/telugu.yaml --config configs/kaggle/tpu_v5e8.yaml --config configs/kaggle/budget.yaml
+#
+# What is traded away: fewer riddles (wider confidence intervals), fewer alphas, shorter
+# chains (more truncation). The gates in the results tell you whether it is still usable.
+n_riddles: 120
+n_heldout: 30
+n_steer: 30
+alphas: [-1.0, 0.0, 1.0]
+max_new_tokens: 1536
+max_new_tokens_steer: 1024
+patch_n: 10
+patch_window: 384
+n_repeat_annotations: 10
+n_spotcheck: 20

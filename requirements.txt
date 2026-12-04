@@ -1,0 +1,32 @@
+# Runtime dependencies. torch itself is installed separately (see below).
+#
+# Pascal (P100, sm_60):
+#
+# torch must come from a CUDA build that still ships sm_60 kernels. Pascal was
+# removed from the cu128 builds in torch 2.8, so install torch from the cu126
+# index (or cu121 / cu118) and keep it below 2.8:
+#
+#   pip install "torch<2.8" --index-url https://download.pytorch.org/whl/cu126
+#
+# Then install the rest:
+#
+#   pip install -r requirements.txt
+#
+# Do NOT install vllm. It requires compute capability 7.0 or higher and will not
+# run on a P100; this project uses HuggingFace generate instead.
+
+transformers>=4.44
+accelerate>=0.33
+numpy>=1.24
+pandas>=2.0
+scipy>=1.11
+matplotlib>=3.7
+pyyaml>=6.0
+httpx>=0.27
+
+# Optional extras, installed by hand because they are platform specific:
+#   bitsandbytes>=0.43      CUDA only: 4-bit/8-bit loading (the 31B annotator on T4/P100 setups)
+#   torch_xla[tpu]~=2.8.0   TPU only (Kaggle v5e-8):
+#     pip install "torch_xla[tpu]~=2.8.0" -f https://storage.googleapis.com/libtpu-releases/index.html
+# Gemma 4 needs transformers>=5.5; the reasoner works on >=4.44.
+pytest>=7.4

@@ -1,0 +1,24 @@
+# Kaggle smoke test: runs every stage in minutes to prove the runtime works before
+# you spend quota on the real thing. Numbers are meaningless on purpose.
+# Layer after a hardware profile:
+#   --config configs/hindi.yaml --config configs/kaggle/gpu_t4x2.yaml --config configs/kaggle/smoke.yaml
+model_id: deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B
+annot_model: google/gemma-4-E4B-it
+annot_quantization: auto
+annot_batch_size: 2
+annot_max_tokens: 700
+annot_max_chars: 1500
+n_riddles: 12
+n_heldout: 6
+max_new_tokens: 384
+max_new_tokens_steer: 256
+gen_batch_size: 2
+steer_batch_size: 2
+alphas: [-1.0, 0.0, 1.0]
+n_steer: 6
+patch_n: 3
+patch_window: 256
+min_chains_for_vector: 2
+n_repeat_annotations: 2
+n_spotcheck: 3
+out_dir: /kaggle/working/runs_smoke

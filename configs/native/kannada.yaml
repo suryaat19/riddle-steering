@@ -1,0 +1,6 @@
+# Kannada, with the model told to reason in Kannada rather than drifting to English.
+# Pairs with configs/kannada.yaml (same riddles, same annotator) to measure the language
+# tax. Run with scripts/run_native.sh once the default runs are finished.
+language: kannada
+reasoning_lang: native
+target: all

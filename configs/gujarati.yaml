@@ -1,0 +1,4 @@
+# Gujarati. Indo-Aryan, Gujarati script.
+language: gujarati
+reasoning_lang: default
+target: all

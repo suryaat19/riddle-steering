@@ -1,0 +1,393 @@
+Metadata-Version: 2.4
+Name: riddle-steering
+Version: 0.1.0
+Summary: Reasoning-behaviour steering vectors for multilingual Indian riddle solving
+License: MIT
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: torch<2.8,>=2.1
+Requires-Dist: transformers>=4.44
+Requires-Dist: accelerate>=0.33
+Requires-Dist: numpy>=1.24
+Requires-Dist: pandas>=2.0
+Requires-Dist: scipy>=1.11
+Requires-Dist: matplotlib>=3.7
+Requires-Dist: pyyaml>=6.0
+Requires-Dist: httpx>=0.27
+Provides-Extra: dev
+Requires-Dist: pytest>=7.4; extra == "dev"
+Requires-Dist: ruff>=0.5; extra == "dev"
+Provides-Extra: quant
+Requires-Dist: bitsandbytes>=0.43; extra == "quant"
+Provides-Extra: tpu
+Requires-Dist: torch_xla>=2.3; extra == "tpu"
+Dynamic: license-file
+
+# Reasoning-behaviour steering vectors for multilingual Indian riddles
+
+Do the reasoning behaviours of a thinking LLM — backtracking, expressing uncertainty, testing examples — live in the same directions in activation space when the model reasons in an Indian language as when it reasons in English? And can pushing those directions change what the model does?
+
+This repo runs that experiment end to end on one machine: a single GPU, Kaggle's free TPU, or Kaggle's free GPUs. Both models — the 7B reasoner and the 31B annotator — run locally on that hardware; no API is involved. To run it all from a notebook, open [`notebooks/kaggle_riddle_steering.ipynb`](notebooks/kaggle_riddle_steering.ipynb) and see [`docs/kaggle.md`](docs/kaggle.md).
+
+## The question
+
+Two papers meet here.
+
+**The dataset.** [The Riddle of Reflection](http://www.lrec-conf.org/proceedings/lrec2026/pdf/2026.lrec2026-1.430.pdf) (LREC 2026) is 96 traditional riddles in each of seven Indian languages, plus four human-curated context-reconstructed variants per riddle. Its headline finding is a paradox: a model's accuracy is *inversely* related to its ability to spot its own mistakes. Gemini 2.5 Pro scores 39% accuracy but rejects only 4.3% of its own wrong answers; LLaMA-4-Scout scores 10% and rejects 42%. The paper ends by saying models need to recognise their own limits, and offers no fix — it only evaluates closed API models, so it cannot look inside them.
+
+**The method.** [Understanding Reasoning in Thinking Language Models via Steering Vectors](https://arxiv.org/abs/2506.18167) labels every sentence of a reasoning chain with one of six behaviours, takes a difference-of-means direction in the residual stream, and adds or subtracts it at inference time to turn that behaviour up or down. It was validated only on DeepSeek-R1-Distill models, and only in English.
+
+So there are two open claims:
+
+1. **Transfer.** Are these behaviour directions language-independent? Nobody has checked outside English.
+2. **Causality.** The dataset paper found overconfidence and asked for a remedy. The method paper has an `uncertainty-estimation` vector sitting right there. Does turning it up raise the true negative rate?
+
+The second is the one the dataset authors could not test, because Gemini and LLaMA-4 give no activation access. An open 7B distill does.
+
+## What the pipeline does
+
+```
+01_generate   riddles ──> reasoning traces                     reasoner (7B)
+02_annotate   traces  ──> behaviour-labelled spans             annotator (31B)
+03_extract    spans   ──> steering vectors + layer choice      reasoner   (per behaviour)
+04_steer      vectors ──> steered generations + self-eval      reasoner   (every behaviour)
+05_analyze    all     ──> dose-response, gates, figures        annotator (31B) for the labelling
+```
+
+Each stage writes JSONL and resumes from what is on disk, so an interrupted job is restarted with the same command.
+
+### Outcomes measured
+
+All six behaviours are steered, one at a time, each against the same `alpha = 0` control. For each one:
+
+- **behaviour fraction** — share of chain characters carrying the steered label, paired per riddle against the `alpha = 0` control
+- **accuracy** — strict and lenient, as a guardrail rather than a headline
+- **self-evaluation TPR/TNR** — whether the model can tell its own wrong answers are wrong, under steering
+- **degeneration** — repetition, truncation, chain length, script drift, so a vector that is merely breaking the model is not mistaken for a working intervention
+- **selectivity** — change in *every* behaviour, because steering one direction should move that one most. With all six steered this becomes a 6 × 6 matrix (`selectivity.csv`)
+
+### Two deliberate departures from the method paper
+
+**Layer selection uses real activation patching.** The paper approximates the patching effect with a gradient, but KL divergence has zero gradient at the clean point, so that approximation is not well defined for its own stated metric. Here true KL of the next-token distribution is measured with the vector added. To keep it affordable, only the first labelled span per chain is used, within a window ending at that trigger, and clean logits are computed once per chain and reused across layers.
+
+**Split-half reliability is reported.** Each vector is also extracted from two disjoint halves of the positive chains. Their cosine is the noise ceiling: without it, a weak steering result cannot be told apart from a badly estimated vector.
+
+## Hardware
+
+One code path, three backends, chosen by `backend: auto|cuda|tpu|cpu` (default `auto`):
+
+| Backend | Hardware | Reasoner (7B) | Annotator (Gemma 4 31B) |
+|---|---|---|---|
+| `tpu` | Kaggle TPU v5e-8 (8 × 16 GB HBM) | bf16, sharded over the 8 chips | bf16, sharded (62 of ~126 GB) |
+| `cuda` | 2 × T4 (Kaggle) | fp16, split across both | 4-bit NF4 (~18 GB), split across both |
+| `cuda` | 1 × P100 | fp16, 14.2 of 16 GB | does not fit; use the 4-bit Gemma 4 E4B profile |
+| `cuda` | A100 / L4 / local | bf16 | 4-bit automatically if it does not fit |
+
+Hardware profiles live in `configs/kaggle/` and are laid over a language config: `--config configs/telugu.yaml --config configs/kaggle/tpu_v5e8.yaml`.
+
+**There is no vLLM.** It needs compute capability 7.0+ (the P100 is `sm_60`) and cannot hook the residual stream. Generation uses HuggingFace `generate`, so baseline and steered runs share one code path and `alpha = 0` is a true control rather than a different inference stack.
+
+**TPU specifics.** Weights are sharded tensor-parallel with PyTorch/XLA SPMD (`device.shard_spec`). XLA compiles one program per tensor shape, so generation pads prompts to a multiple of `tpu_pad_multiple`, fixes the batch size, and uses a static KV cache; forward passes in stages 3 are padded to length buckets. The first batch of every new shape pays a compile (minutes for a 31B model); later ones do not. The TPU path has not been run on real TPU hardware by the author of this change: smoke-test it before spending quota.
+
+**GPU specifics.** `torch` must still ship Pascal kernels for a P100 (dropped from CUDA 12.8 builds in PyTorch 2.8). See [`docs/hardware_notes.md`](docs/hardware_notes.md) for the full table, OOM ladder and multi-GPU notes.
+
+## Install
+
+```bash
+git clone <your-fork-url> riddle-steering
+cd riddle-steering
+
+python -m venv .venv && source .venv/bin/activate
+
+# torch first, from a CUDA index that still has sm_60 kernels
+pip install "torch<2.8" --index-url https://download.pytorch.org/whl/cu126
+
+pip install -r requirements.txt
+
+cp .env.example .env     # optional: HF_TOKEN for download limits
+set -a && source .env && set +a
+
+pip install bitsandbytes   # CUDA only: the 4-bit annotator when 31B does not fit in fp16
+# TPU only: pip install "torch_xla[tpu]~=2.8.0" -f https://storage.googleapis.com/libtpu-releases/index.html
+```
+
+Verify Pascal actually works before queuing a six-hour job:
+
+```bash
+python -c "import torch; print(torch.cuda.get_device_capability()); print(torch.zeros(8, device='cuda').sum())"
+```
+
+`(6, 0)` and a tensor means you are fine. `no kernel image is available` means the wheel has no `sm_60` kernels — reinstall from cu126 or earlier.
+
+## Run
+
+Smoke test first. A 1.5B model, 12 riddles, short chains — it exercises all five stages in minutes and the numbers are meaningless on purpose.
+
+```bash
+export PYTHONPATH=$PWD/src
+./scripts/run_all.sh configs/smoke.yaml
+```
+
+Then the real thing, one language at a time:
+
+```bash
+./scripts/run_all.sh configs/telugu.yaml
+```
+
+### Many languages: traces first, then the rest
+
+`scripts/run_batch.sh` runs over several languages, and over both reasoning variants if you ask. By default it goes **stage by stage**. Every reasoning trace is generated first, then all of them are annotated, then extraction, steering and analysis run. You get a full set of baseline traces across languages before committing GPU days to steering, and you can stop after any stage and pick up later.
+
+```bash
+./scripts/run_batch.sh --stages 1                         # all seven languages' traces
+./scripts/run_batch.sh --stages 1 --variant both          # default and native traces
+./scripts/run_batch.sh --stages "2 3 4 5"                 # then everything else
+./scripts/run_batch.sh --stages "2 3 4 5" telugu hindi    # ...or just some languages
+./scripts/run_batch.sh --order language tamil kannada     # one language end to end, then the next
+./scripts/run_batch.sh --variant both --dry-run           # print the plan without running it
+```
+
+| Option | Values | Default |
+|---|---|---|
+| `--variant` | `default` (`configs/<lang>.yaml`), `native` (`configs/native/<lang>.yaml`), `both` | `default` |
+| `--stages` | any of `1 2 3 4 5`, run in the order given | all five |
+| `--order` | `stage` (all languages per stage) or `language` (one language at a time) | `stage` |
+| `--dry-run` | print the commands only | off |
+
+With `--variant both` the default runs go first within each stage. The same targets are in the Makefile: `make traces VARIANT=both`, `make batch STAGES="2 3 4 5" LANGS="telugu hindi"`.
+
+Or stage by stage for one config, which is what you want on a cluster:
+
+```bash
+python scripts/01_generate.py --config configs/telugu.yaml
+python scripts/02_annotate.py --config configs/telugu.yaml
+python scripts/03_extract.py  --config configs/telugu.yaml
+python scripts/04_steer.py    --config configs/telugu.yaml
+python scripts/05_analyze.py  --config configs/telugu.yaml
+```
+
+Override any config key from the command line:
+
+```bash
+python scripts/01_generate.py --config configs/default.yaml \
+  --set language=tamil --set gen_batch_size=2 --set max_new_tokens=1536
+```
+
+### On Kaggle
+
+Open `notebooks/kaggle_riddle_steering.ipynb` (details and quota advice in [`docs/kaggle.md`](docs/kaggle.md)). The same thing from a terminal, on any of the three runtimes:
+
+```bash
+PROFILE=$(python scripts/detect_hardware.py --profile)
+./scripts/run_batch.sh --profile "$PROFILE" --profile configs/kaggle/budget.yaml telugu
+```
+
+### On SLURM
+
+```bash
+sbatch slurm/generate.sbatch configs/telugu.yaml
+sbatch slurm/annotate.sbatch configs/telugu.yaml 2    # needs GPUs: local annotator
+sbatch slurm/extract.sbatch  configs/telugu.yaml
+sbatch slurm/steer.sbatch    configs/telugu.yaml
+sbatch slurm/annotate.sbatch configs/telugu.yaml 5
+
+sbatch slurm/all_languages.sbatch                     # stage 1, all seven, array job
+sbatch slurm/native_languages.sbatch                  # stage 1, native reasoning, later
+```
+
+Check your partition and gres names first — `sinfo -o "%P %G"` — and edit the headers to match. Stages 2 and 5 now run the 31B annotator locally, so `annotate.sbatch` asks for GPUs too.
+
+**Compute nodes often have no outbound internet.** Pre-download both models (`huggingface-cli download deepseek-ai/DeepSeek-R1-Distill-Qwen-7B google/gemma-4-31B-it`) on a login node and point `HF_HOME` at the shared cache.
+
+## How long it takes
+
+Single 16 GB P100, 7B model, 240 riddles, default config (annotator timings are rough estimates for local 4-bit Gemma 4 31B on 2×T4; measure on your runtime):
+
+| Stage | Hardware | Time | Dominated by |
+|---|---|---|---|
+| 01 generate | 1× P100 | 1.5 – 2.5 h | 240 chains × up to 2048 tokens |
+| 02 annotate | annotator (31B) | 1 – 3 h on 2×T4 | ~0.6 M generated tokens |
+| 03 extract | 1× P100 | 25 – 40 min | 180 forward passes + KL sweep |
+| 04 steer | 1× P100 | 5 – 10 h | 1500 generations (60 riddles × (1 control + 6 behaviours × 4 alphas)) |
+| 05 analyze | annotator (31B) | 5 – 20 h on 2×T4 | ~3.5 M generated tokens |
+| **per language** | | **9 – 15 h** | |
+
+Decoding on a P100 is memory-bandwidth bound: 14.2 GB of weights read per token step against 732 GB/s gives roughly 20 ms per step at best, and 30–40 ms in practice through `generate`. The HBM2 bandwidth is more than double a T4's, which partly offsets losing vLLM.
+
+**All seven languages:** about 65–100 GPU-hours. As a 7-way array job on 7 P100s the wall time is one language, 9–15 h, plus annotation. The native-reasoning variant (below) roughly doubles this; native-script chains also tokenise longer.
+
+### Annotation is now a GPU cost
+
+The annotator used to be a free-tier OpenRouter model (~1000 requests/day, which made the API the bottleneck). It now runs locally, so there is no request cap, but it is real compute: the annotator must re-emit the whole chain with labels, so each call generates roughly as many tokens as the chain has.
+
+| Per language | Chains | Output tokens (≈) |
+|---|---|---|
+| Stage 2 | ~265 | ~0.6 M |
+| Stage 5 | ~1500 | ~3.5 M |
+
+A 31B model at 4-bit on two T4s decodes at tens of tokens per second in aggregate, so stage 5 can take many hours; on a TPU v5e-8 with the weights in bf16 it is faster once compiled. Reduce it with `--set n_steer=40`, fewer alphas, `target=<one behaviour>`, or `configs/kaggle/budget.yaml`. The annotation cache is keyed by chain id, so an interrupted stage resumes.
+
+To go back to the API (needs internet and a key, no accelerator for stages 2 and 5): `--set annot_backend=openrouter` with `OPENROUTER_API_KEY` set; `annot_model` is then an OpenRouter slug such as `google/gemma-4-31b-it:free`.
+
+The annotator's own noise check (stage 2 repeat pass) samples at `annot_repeat_temperature` rather than repeating a greedy decode, which would trivially agree with itself.
+
+### Trimming a run
+
+| Change | Effect |
+|---|---|
+| `--set n_riddles=120` | halves stage 1 and 3 |
+| `--set alphas='[-1.0, 0.0, 1.0]'` | stage 4 and 5 drop by half (2 steered strengths instead of 4) |
+| `--set target=uncertainty-estimation` | steer one behaviour instead of all six: stage 4 and 5 drop ~5× |
+| `--set n_steer=40` | stage 4 and 5 drop by a third |
+| `--set max_new_tokens=1536` | shorter chains, faster everything; raises truncation |
+| `--skip-self-eval` on stage 4 | saves ~5 min, loses the TPR/TNR result |
+
+## Configuration
+
+One YAML file per run; every key maps to a field on `Config` in `src/riddle_steering/config.py`, and unknown keys are rejected rather than silently ignored.
+
+```
+configs/default.yaml                 every key, documented
+configs/<language>.yaml              main experiment, one per language (all seven)
+configs/native/<language>.yaml       same, with reasoning forced into that language
+configs/smoke.yaml                   tiny end-to-end check
+```
+
+### Steering targets
+
+`target: all` (the default) steers every label in turn. Stage 3 extracts all vectors in one pass, then picks a layer for each behaviour separately by activation patching. Stage 4 generates the `alpha = 0` control once, without a hook, because adding zero is the same condition whichever vector is attached. It then runs each behaviour's non-zero alphas at that behaviour's layer. Set `target: <label>` to steer a single behaviour.
+
+### Editing the label taxonomy
+
+The behaviour taxonomy is the `labels` block. Adding an entry is the *only* change needed — it flows into the annotator prompt (numbered automatically), the segment parser, and every table and plot:
+
+```yaml
+labels:
+  initializing: The model is rephrasing the given task and states initial thoughts.
+  # ... the six defaults ...
+  language-switching: The model shifts between the language of the riddle and another language mid-reasoning.
+```
+
+Candidates worth testing in the multilingual setting:
+
+| Label | Why |
+|---|---|
+| `language-switching` | no English-monolingual equivalent at all; the most defensible addition |
+| `translation` | deliberate restatement in another language, distinct from drift |
+| `cultural-knowledge` | culture-specific referents; splits `adding-knowledge` where it matters for this task |
+| `figurative-pivot` | abandoning a literal reading; overlaps `backtracking`, so test it |
+
+Add one at a time, and check the overlap: extract a vector for the new label and take its cosine with the old label it most resembles. Near-identical directions mean the split is not real. Four new labels that all collapse into existing ones is a weaker result than one that is demonstrably distinct.
+
+### Reasoning-language variants
+
+`reasoning_lang` is `default`, `native` or `english`. This is for a separate question: the model mostly reasons in English even when prompted in Telugu, and nobody has measured what forcing the native language costs. Riddles are the right place to ask, because unlike maths their answers often turn on wordplay that may not survive translation into an English latent space.
+
+The native runs are a separate experiment, meant to be run once the main one is finished. `scripts/run_native.sh` (shorthand for `run_batch.sh --variant native`) runs `configs/native/<language>.yaml` and writes to `runs/<language>_native/`. It copies the riddle sample from the matching default run so both variants answer the same riddles. The annotator is the same, because the native configs inherit `annot_model` rather than overriding it.
+
+```bash
+STAGES="1" ./scripts/run_native.sh               # native traces, all seven languages
+STAGES="2 3 4 5" ./scripts/run_native.sh telugu  # the steering experiments on them, later
+make native LANGS="telugu hindi"                 # every stage for two languages
+./scripts/run_batch.sh --stages 1 --variant both # or both variants' traces in one go
+```
+
+Compare `runs/<language>_default/` with `runs/<language>_native/` for accuracy, `english_internal`, script ratios and behaviour prevalence. Comparing vectors across the two (does the default vector steer native-reasoning chains?) is not wired up yet.
+
+Note that steering cannot create ability the model does not have. Expect Telugu-looking tokens with weaker reasoning underneath, and measure it rather than assuming the script flip means success.
+
+## Reading the results
+
+Everything lands in `runs/<language>_<variant>/`:
+
+```
+sample_<lang>.jsonl        the riddle sample with extract/heldout split
+parsed_<tag>.jsonl         traces with chain, answer, scores, script ratios
+segments_<tag>.json        behaviour-labelled spans per chain
+prevalence_<tag>.csv       how often each behaviour appears
+agreement_<tag>.csv        annotator self-consistency on a repeated subset
+spotcheck_<tag>.csv        sample for you to hand-check
+vectors.npz                every vector, split halves, KL curve and layer per behaviour
+extract_meta.json          chosen layer and split-half cosine per behaviour, and any skipped
+steered.jsonl              control and steered generations, tagged by target
+summary.csv                one row per steered behaviour: layer, reliability, deltas, gates
+selectivity.csv            change in every behaviour under every vector and alpha
+result.json                everything, machine readable
+targets/<behaviour>/
+  vector_reliability.csv   split-half ceiling and behaviour separation
+  dose_response.csv        the main result table
+  cross_behavior.csv       selectivity check
+  self_eval.csv            TPR / TNR / balanced accuracy per alpha
+  gates.csv                the five go/no-go checks
+  figures/*.png            layer curve, reliability, dose response, self-eval
+```
+
+A behaviour that appears in fewer than `min_chains_for_vector` chains gets no vector. It is listed under `skipped` and is not steered.
+
+### The five gates
+
+Each behaviour's `gates.csv` is its verdict, and `summary.csv` lines them up. G1–G3 ask whether the setup is sound; if they fail, the model or the annotator is the problem, not the research question. **G4 is the decision.** G5 separates a working intervention from a broken model.
+
+| Gate | Checks | Default |
+|---|---|---|
+| G1 | control chains are well formed | ≥ 80% |
+| G2 | the target behaviour appears at all | ≥ 30% of chains |
+| G3 | split-half cosine — vector reliability | ≥ 0.6 |
+| G4 | behaviour moves with the vector | ≥ 1 alpha, Δ ≥ 0.03, p < 0.05 |
+| G5 | no degeneration | repetition +< 0.15, length drop < 50% |
+
+Two things to read alongside them.
+
+**The annotator agreement figure from stage 2.** A behaviour shift smaller than the annotator's own disagreement rate is not evidence of anything. The method paper names annotator noise as its main weakness and does not measure it; stage 2 does.
+
+**Monotonicity in `dose_response.csv`.** A real effect grows with alpha. One significant cell with no trend across strengths is usually noise.
+
+If G2 fails — the target behaviour shows up in under 30% of chains — the answer is a bigger model, not a tweak. Stage 2 warns you about this before you spend GPU hours on stage 4.
+
+## Development
+
+```bash
+make install-dev
+make test       # no accelerator required
+make lint
+```
+
+The tests cover answer normalisation across Indic scripts, chain parsing of truncated and malformed output, taxonomy editing, the sampling split, difference-of-means and split-half maths on synthetic activations, token position alignment, and the full statistics path including each gate firing on a deliberately broken synthetic result. They run in about a second on a login node.
+
+`src/riddle_steering/` keeps the pure functions free of torch imports at module scope, so the maths is testable without a GPU stack installed.
+
+## Layout
+
+```
+configs/                   YAML run configurations
+configs/kaggle/            hardware profiles (tpu_v5e8, gpu_t4x2, gpu_p100), budget, smoke
+docs/hardware_notes.md     Pascal constraints, memory, multi-GPU
+docs/kaggle.md             running on Kaggle's free TPU / GPUs, quota, limits
+notebooks/                 kaggle_riddle_steering.ipynb: the whole pipeline in a notebook
+scripts/01..05_*.py        pipeline stages, each a CLI
+scripts/run_all.sh         all five in order
+scripts/run_batch.sh       many languages / variants, stage by stage (traces first)
+scripts/run_native.sh      the native-reasoning runs, separately
+slurm/*.sbatch             cluster job scripts including a 7-language array
+src/riddle_steering/
+  config.py                dataclass config, YAML + --set overrides
+  data.py                  dataset loading and the sampling split
+  prompts.py               riddle, self-eval and annotation prompts
+  parsing.py               chain parsing, scoring, script ratios, segments
+  model.py                 loading (cuda / tpu / cpu, 4-bit), hardware checks, steering hooks
+  generate.py              batched generation with OOM fallback
+  device.py                backend detection, TPU SPMD mesh and sharding rules, XLA padding
+  annotate.py              local annotator (default) or OpenRouter client, both cached
+  vectors.py               difference-of-means, split-half, activations
+  patching.py              KL layer sweep and layer selection
+  analysis.py              statistics, gates, result tables
+  plots.py                 figures
+tests/                     unit tests, CPU only
+```
+
+## Credits
+
+The dataset is by Abhinav P M, Ojasva Saxena, Oswald C and Parameswari Krishnamurthy (LREC 2026); the steering method is by Constantin Venhoff, Iván Arcuschin, Philip Torr, Arthur Conmy and Neel Nanda. See `CITATION.cff`. This repo is the experiment that joins them; please cite both papers if you use it.
+
+Licensed MIT. The riddle dataset carries its own licence — check the upstream repo before redistributing data.
