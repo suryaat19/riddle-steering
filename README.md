@@ -1,4 +1,4 @@
-# Reasoning-behaviour steering vectors for multilingual Indian riddles
+# Steering Reasoning Behaviors in Large Language Models across Indian Language Riddles
 
 Do the reasoning behaviours of a thinking LLM backtracking, expressing uncertainty, testing examples live in the same directions in activation space when the model reasons in an Indian language as when it reasons in English? And can pushing those directions change what the model does?
 
